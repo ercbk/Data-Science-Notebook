@@ -212,22 +212,185 @@
 
 - Split
 
-  ``` r
-  set.seed(2021)
-  spl <- initial_split(dataset, prop = .75)
-  train <- training(spl)
-  test <- testing(spl)
-  train_folds <- train %>%
-          vfold_cv(v = 5)
-  ```
+  - K-Fold CV
 
-  - Might be useful to create a row id column before splitting to keep track of observations after the split
-    - `df %>% rowid_to_column(var = "row_id")`  then use `step_rm(row_id)` to remove it in the recipe
+    ``` r
+    set.seed(2021)
+    spl <- initial_split(dataset, prop = .75)
+    train <- training(spl)
+    test <- testing(spl)
+    train_folds <- train %>%
+            vfold_cv(v = 5)
+    ```
+
+    - Might be useful to create a row id column before splitting to keep track of observations after the split
+      - `df %>% rowid_to_column(var = "row_id")`  then use `step_rm(row_id)` to remove it in the recipe
+
+  - Stratified Split by Categorical ([source](https://www.youtube.com/watch?v=GtAX7Y2F4aY&t=192s))
+
+    ``` r
+    library(tidymodels)
+    set.seed(2026)
+    data(Auto, package = "ISLR")
+
+    auto <- Auto |> 
+      mutate(origin = case_when(
+        origin == 1 ~ "American",
+        origin == 2 ~ "European",
+        origin == 3 ~ "Japanese"
+      ))
+
+    # without stratification
+    auto_split <- initial_split(auto, prop = 0.80)
+    auto_train <- training(auto_split)
+    auto_test <- testing(auto_split)
+
+    janitor::tabyl(auto$origin)
+    #> auto$origin   n   percent
+    #>    American 245 0.6250000
+    #>    European  68 0.1734694
+    #>    Japanese  79 0.2015306
+
+    janitor::tabyl(auto_test$origin)
+    #> auto_test$origin  n   percent
+    #>         American 49 0.6202532
+    #>         European 12 0.1518987
+    #>         Japanese 18 0.2278481
+
+    # with stratification
+    auto_split_strat <- initial_split(
+      auto, 
+      prop = 0.80,
+      strata = origin
+    )
+    auto_test_strat <- testing(auto_split_strat)
+    janitor::tabyl(auto_test_strat$origin)
+    #> auto_test_strat$origin  n   percent
+    #>               American 49 0.6202532
+    #>               European 14 0.1772152
+    #>               Japanese 16 0.2025316
+    ```
+
+    - Without stratification European cars get undersampled and Japanese cars get oversampled
+
+  - Stratified Split by Numerical (uses quantiles)
+
+    ::::: panel-tabset
+    ## No Stratification
+
+    ::: {layout-ncol="2"}
+    ![](_resources/Model_Building,_tidymodels.resources/setup-split-strat-cont-quants.png){.lightbox width="332"}
+
+    ![](_resources/Model_Building,_tidymodels.resources/setup-split-strat-cont-nostrat.png){.lightbox width="332"}
+    :::
+
+    ``` r
+    auto |> 
+      ggplot(aes(x = horsepower, origin)) +
+      ggridges::stat_density_ridges(quantile_lines = TRUE) +
+      theme_notebook()
+
+    ggplot() +
+      geom_density(
+        data = auto, 
+        aes(horsepower, color = "orig")
+      ) +
+      geom_density(
+        data = auto_train, 
+        aes(horsepower, color = "train")
+      ) + 
+      geom_density(
+        data = auto_test, 
+        aes(horsepower, color = "test")
+      ) +
+      scale_color_manual(values = c(
+        "orig" = "darkred", 
+        "train" = "darkgreen", 
+        "test" = "steelblue"
+      ), 
+      limits = c("orig", "train", "test"), # fix order of legend labels
+      name = NULL,
+      guide = guide_legend(
+        override.aes = list(linewidth = 2)
+      )
+      ) +
+      ggtitle("no strat") +
+      theme_notebook()
+    ```
+
+    - See previous example for [data]{.var-text}, [auto]{.var-text}, [auto_train]{.var-text}, [auto_test]{.var-text}
+    - The first image demostrates how the function splits a numeric variable into quantile "categories."
+    - The second image doesn't really show much of diffence between the distributions in this case, but there could be in other datasets or in another split.
+
+    ## Stratification
+
+    ###### Split Code
+
+    ``` r
+    auto_split_strat_quant <- initial_split(
+      auto, 
+      prop = 0.80,
+      strata = horsepower,
+      breaks = 10 # default is 4
+    )
+
+    auto_train_strat_quant <- training(auto_split_strat_quant)
+    auto_test_strat_quant <- testing(auto_split_strat_quant)
+    ```
+
+    - [breaks = 10]{.arg-text} says you want 10 quantiles (default = 4)
+
+    ###### Viz Code
+
+    ::: {layout-ncol="2"}
+    ![](_resources/Model_Building,_tidymodels.resources/setup-split-strat-cont-4breaks.png){.lightbox group="strat-cont" width="332"}
+
+    ![](_resources/Model_Building,_tidymodels.resources/setup-split-strat-cont-10breaks.png){.lightbox group="strat-cont" width="332"}
+    :::
+
+    <Details>
+
+    <Summary>Code</Summary>
+
+    ``` r
+    ggplot() +
+      geom_density(
+        data = auto, 
+        aes(horsepower, color = "orig")
+      ) +
+      geom_density(
+        data = auto_train_strat_quant, 
+        aes(horsepower, color = "train")
+      ) + 
+      geom_density(
+        data = auto_test_strat_quant, 
+        aes(horsepower, color = "test")
+      ) +
+      scale_color_manual(values = c(
+        "orig" = "darkred", 
+        "train" = "darkgreen", 
+        "test" = "steelblue"
+      ), 
+      limits = c("orig", "train", "test"), # fix order of legend labels
+      name = NULL,
+      guide = guide_legend(
+        override.aes = list(linewidth = 2)
+      )
+      ) +
+      ggtitle("breaks = 10") + # and 4 breaks
+      theme_notebook()
+    ```
+
+    - This dataset only has 392 rows, so more breaks doesn't necessarily lead to better fit with the original data.
+
+    </Details>
+    :::::
 
 - Metrics
 
   ``` r
   mset <- metric_set(mn_log_loss)
+  mset(fit, truth = mpg, estimate = .pred)
   ```
 
 - Parallel
