@@ -17,8 +17,13 @@
   - [{]{style="color: goldenrod"}[pyod](https://github.com/yzhao062/pyod){style="color: goldenrod"}[}]{style="color: goldenrod"} - A Comprehensive and Scalable Python Library for Outlier Detection (Anomaly Detection)
   - [{]{style="color: #990000"}[rarefun](https://cran.r-project.org/web/packages/rarefun/index.html){style="color: #990000"}[}]{style="color: #990000"} - Functions for detecting and analyzing rare events in data. Implements isolation forest and clustering for anomaly detection in time series residuals
   - [{]{style="color: #990000"}[sdf.test](https://cran.r-project.org/web/packages/sdf.test/index.html){style="color: #990000"}[}]{style="color: #990000"} - Nonparametric Two Sample Test for Equality of Spectral Densities
+  - [{]{style="color: #990000"}[weird](https://pkg.robjhyndman.com/weird/){style="color: #990000"}[}]{style="color: #990000"} - Contains functions and data used in the book *That’s Weird: Anomaly Detection Using R*
 
 - Resources
+
+  - [That's Weird! Anomaly Detection Using R](https://otexts.com/weird/) (Hyndman)
+
+- Papers
 
   - [Deep Learning for Anomaly Detection: A Review (2021 Pang et al)](https://dl.acm.org/doi/10.1145/3439950)
   - [A Unifying Review of Deep and Shallow Anomaly Detection (2021 Ruff et al)](https://ieeexplore.ieee.org/document/9347460)
@@ -124,36 +129,135 @@
       - The percentage of importance attributed the top 5 is much less than that for an actual event
       - Red is less important and Yellow is more important than when there's an actual event
 
+- Surprisals
+
+  - The **surprisal** of observation $y_i$ under density $f$: $s_i= -\log f(y_i)$.
+    - Small density $\iff$ large surprisal
+    - $s_i$ is one number and $y_i$ can be multivariate, functional, image,... etc.
+    - $f$ can be assumed, estimated, condtional,...
+  - The concept of the surprisal in other areas:
+    - Information Theory $\rightarrow$ Expected Surprisal = Entropy
+    - Machine Learning $\rightarrow$ Log Loss (Cross-Entropy)
+    - Statistics $\rightarrow$ Sum of Surprisals = - log likelihood (i.e. MLE)
+  - Surprisial Probability\
+    ![](_resources/Anomaly_Detection.resources/surprisal-prob-1.png){.lightbox width="532"}\
+    $$
+    \begin{align}
+    &p_i 
+    \begin{aligned}[t]
+      &= \mathbb{P}(f(Y) \le f(y_i)\\
+      &= \mathbb{P} (-\log f(Y) \gt s_i)
+    \end{aligned}\\
+    &\text{where} \;\; Y \sim f
+    \end{align}
+    $$
+    - The probability of an observation at least as unlikely as $y_i$ under $f$
+      - I believe this probability is the shaded area
+    - An observation is an anomaly with respect to $f$ if $p_i \lt \alpha$
+      - Note this is typically not the type of anomaly you're looking for since the point is from the reference distribution. It would be considered a false discovery.
+  - By Extreme Value Theory, the largest suprisals will approximately follow the Generalized Pareto Distribtuion (GPD) even if you choose the wrong $f$ to model your data
+    - Your original distribution choice, $f$, must get the *ordering* of the extreme surprisals correct though. (This is actually pretty easy. Would take a majorly bad distribution/model decision for this to fail.)
+
 ## Methods {#sec-anomdet-meth .unnumbered}
 
 - [Standard Deviations]{.underline}
 
   - For normally distributed data, values greater than 3 standard deviations are commonly considered an outliers
-
   - Struggles when the process has a cyclical pattern. A rolling mean will call every Monday an anomaly forever, because the weekly cadence of human activity shows up in nearly every real dataset.
+  - Examples
+    - [Example]{.ribbon-highlight}: 2-week window ([source](https://substack.com/inbox/post/221362269))
 
-  - [Example]{.ribbon-highlight}: 2-week window ([source](https://substack.com/inbox/post/221362269))
+      ``` r
+      library(dplyr)
+      library(slider)
 
-    ``` r
-    library(dplyr)
-    library(slider)
+      scored <- activity |>
+        group_by(zone) |>
+        arrange(date) |>
+        mutate(
+          expected = lag(slide_index_dbl(count, date, mean, .before = 13)),
+          spread = lag(slide_index_dbl(count, date, sd, .before = 13)),
+          band = pmax(3 * spread, 5), # absolute floor
+          upper = expected + band,
+          lower = pmax(expected - band, 0), # counts can’t go negative
+          flagged = count > upper | count < lower
+        ) |>
+        ungroup()
+      ```
 
-    scored <- activity |>
-      group_by(zone) |>
-      arrange(date) |>
-      mutate(
-        expected = lag(slide_index_dbl(count, date, mean, .before = 13)),
-        spread = lag(slide_index_dbl(count, date, sd, .before = 13)),
-        band = pmax(3 * spread, 5), # absolute floor
-        upper = expected + band,
-        lower = pmax(expected - band, 0), # counts can’t go negative
-        flagged = count > upper | count < lower
-      ) |>
-      ungroup()
-    ```
+      - An absolute floor is used so a quiet zone doesn’t start firing every time it wiggles by two counts
+      - The arguments to `lag` need to be set carefully. If today’s value is allowed to sit inside the window that defines “normal,” today can never look abnormal.
 
-    - An absolute floor is used so a quiet zone doesn’t start firing every time it wiggles by two counts
-    - The arguments to `lag` need to be set carefully. If today’s value is allowed to sit inside the window that defines “normal,” today can never look abnormal.
+- [Hampel Filter]{.underline}
+
+  - Same as the outlier method, but your median is calculated over a sliding window
+  - $m_t = \text{median}(y_{t-w}, \ldots, y_{t+w})$ - Median is calculating over sliding (aka rolling) windows
+  - $a_t = \text{median}(|y_{t-w}-m_t|, \ldots, |y_{t+w} - m_t|)$ - Median Absolute Deviation (MAD) which is a robust measure of spread
+  - An observation is an anomaly if $|y_t - m_t| \gt ka_t$ where $k$ is some constant
+  - Implicit model is $y_t \sim \mathcal{N}(m_t, \sigma^2_t)$ where $\sigma_t = a_t / 0.6745$ (i.e. robustly using the Normal distribution)
+  - Examples
+    - [Example]{.ribbon-highlight}: Using the Generalized Pareto Distribtuion (GPD) for the tails
+
+      ``` r
+      library(weird)
+      head(fr_mortality)
+      #> # A tibble: 6 × 4
+      #>    Year   Age Sex    Mortality
+      #>   <int> <int> <chr>      <dbl>
+      #> 1  1816     0 Female    0.187 
+      #> 2  1816     1 Female    0.0467
+      #> 3  1816     2 Female    0.0339
+      #> 4  1816     3 Female    0.0229
+      #> 5  1816     4 Female    0.0160
+      #> 6  1816     5 Female    0.0138
+
+      summary(fr_mortality$Year)
+      #>   Min. 1st Qu.  Median    Mean 3rd Qu.    Max. 
+      #>   1816    1862    1908    1908    1953    1999 
+
+      fr_anomalies <- fr_mortality |> 
+        group_by(Age,Sex) |> # 172 series
+        mutate(
+          hampel = hampel_anomalies(
+            Mortality,
+            bandwidth = 7,
+            alpha = 0.01,
+            approximation = "gpd"
+          )
+        )
+
+      fr_anomalies |> 
+        ungroup() |> 
+        filter(hampel == TRUE) |> 
+        nrow()
+      #> [1] 328 # number of anomalies detected
+
+      fr_anomalies |> 
+        filter(hampel == TRUE) |> 
+        count(Year, Sex, sort = TRUE) |> 
+        head(10)
+      #> # A tibble: 10 × 3
+      #>     Year Sex        n
+      #>    <int> <chr>  <int>
+      #>  1  1871 Female    64
+      #>  2  1871 Male      51
+      #>  3  1918 Female    35
+      #>  4  1832 Female    21
+      #>  5  1832 Male      14
+      #>  6  1849 Female    14
+      #>  7  1915 Male      12
+      #>  8  1940 Female    11
+      #>  9  1940 Male      11
+      #> 10  1837 Female     9
+      ```
+
+      - [fr_mortality]{.var-text} has the French mortality rates for each year for males and females of each age group.
+      - [alpha]{.arg-text} - The numeric significance level for declaring an anomaly under a normal distribution. (aka the false discovery rate that you're prepared to live with)
+      - [k]{.arg-text} - The numeric number of standard deviations to declare an anomaly
+        - If [alpha]{.arg-text} specified, [k]{.arg-text} is ignored and the threshold is determined by the significance level.
+      - [bandwidth]{.arg-text} - Integer specifying half-width of the window around each observation. That is, each window contains observations from t-bandwidth, ..., t+bandwidth. Must be at least 1.
+        - A moving median is calculated using windows of size 2 \* bandwidth + 1. So in this case the window is 15 yrs. Kind of got take into account the context of the data (mortality) and getting a decent number of points in the window.
+      - Output is boolean (True/False). A little research shows that disease outbreaks and wars are the main sources of the anomalies
 
 - [1-Step Prediction Intervals]{.underline}
 
@@ -177,9 +281,7 @@
 
   - Residuals
     - The residual component should be white noise, so any extreme spikes or dips might be an indication of an anomaly
-
     - Extract the residuals component and perform outlier statistical tests on the points
-
       - Calculate z-scores points and points that are 2 or 3 sds from the mean might indicate outliers, IQR, Hampel's Filter, Grubb's test, etc.
   - Trend
     - Any unexplained abrupt shifts in the trend component might indicate an outlier
