@@ -172,14 +172,15 @@ fig-cap-location: top
 
 - [Standardized Residuals]{.underline}:
 
-  $$R_i = \frac{r_i}{SD(r)}$$
+  $$R_i = \frac{r_i}{\hat\sigma\sqrt{1-h_i}}$$
 
-  - Where r is the residuals
+  - Where $r$ is the residuals and $h_i$ is its leverage value (diagonal values of hat matrix)
   - Normalize the residuals to have unit variance using an overall measure of the error variance
   - Follows a Chi-Square distribution
   - Any $|R|$ \> 2 or 3 is an indication that the point may be an outlier
   - In R: `rstandard(mod)`
     - `rstandard(mod, type = "predictive")` provides leave-one-out cross validation residuals, and the “PRESS” statistic (PREdictive Sum of Squares) which is `sum(rstandard(model, type="pred")^2)`
+  - `broom::augment` also computes the residuals (named [.resid]{.arg-text}), and the standardized residuals (named [.std.resid]{.arg-text}).
   - It may be a good idea to run the regression twice --- with and without the outliers to see how much they have an effect on the results.
   - Inflation of the MSE due to outliers will affect the width of CIs and PIs but not predicted values, hypothesis test results, or effect point estimates
 
@@ -197,6 +198,46 @@ fig-cap-location: top
   - It may be a good idea to run the regression twice --- with and without the outliers to see how much they have an effect on the results.
   - Inflation of the MSE due to outliers will affect the width of CIs and PIs but not predicted values, hypothesis test results, or effect point estimates
   - A Q-Q plot shows the quantiles of the studentized residuals versus fitted values
+
+- [LOO Residuals]{.underline}
+
+  - See [Ch. 8.2 Anomaly Detection in R](https://otexts.com/weird/regression.html#loo-residuals)
+  - AKA PRESS (Prediction Error Sum of Squares) residuals
+  - The leave-one-out (LOO) residual for the i^th^ observation is defined as the difference between $y$ and the predicted value obtained using a model fitted to all observations except the i^th^ observation.
+    - Cook's Distance is also a LOO measure
+  - Better than Standardized Residuals when the sample size is small
+  - Formula\
+    $$
+    e_{-i} = \frac{e_i}{1-h_i}
+    $$
+    - $e_i$ is the residual obtained from the fitted model of all observations
+    - $h_i$ is the residual's corresponding leverage value (diagonal values of the hat matrix)
+  - Standardized LOO Residuals\
+    $$
+    r_i = \frac{e_i}{\hat\sigma_{-i}\sqrt{1-h_i}}
+    $$
+    - AKA Externally Studentized Residuals
+    - See link above to Ch. 8.2 for the formula for $\hat\sigma_{-i}$
+  - Examples
+    - [Example]{.ribbon-highlight}:
+
+      ``` r
+      library(weird) # also loads dplyr
+
+      wine_reviews <- fetch_wine_reviews() |> 
+        filter(variety %in% c("Shiraz", "Syrah")) |> 
+        select(-variety, -region)
+
+      fit_wine <- lm(log(price) ~ points, data = wine_reviews)
+      wine_aug <- fit_wine |>
+        broom::augment(data = wine_reviews)
+
+      wine_aug <- wine_aug |>
+        mutate(std_loo_resid = .resid / .sigma / sqrt(1 - .hat)) |>
+        select(country:price, .resid, .std.resid, std_loo_resid)
+      ```
+
+      - Wines with large positive residuals are more expensive than expected for their points score, while wines with large negative residuals are cheaper than expected.
 
 - [Check for Normality]{.underline}
 
@@ -404,6 +445,14 @@ fig-cap-location: top
   - Harrell's [{rms}]{style="color: #990000"}
     - Logistic regression example ([link](https://hbiostat.org/rmsc/lrm.html#assessment-of-model-fit))
       - End of section 10.5; listen to audio
+
+- [Surprisal Method]{.underline}
+
+  - See [Anomaly Detection \>\> Surprisals](anomaly-detection.qmd#sec-anomdet-surpris){style="color: green"}
+  - Useful in finding observations whose responses are anomalous given their predictor values
+    - e.g. houses that are unusually cheap given their size and location
+  - Examples
+    - [Example]{.ribbon-highlight}: Find wines that are unusually expensive given their points score (rating)
 
 ## plot(fit) {#sec-diag-eg-plot .unnumbered}
 
